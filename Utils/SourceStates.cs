@@ -96,6 +96,14 @@ public static class SourceStates
         };
     }
 
+    /// <summary>
+    /// 一次 SELECT 把每档编码各数一遍，给列表的「编码」下拉决定哪些档真有货。
+    /// 条件仍然从 <see cref="Codecs"/> 那份字典来（这儿不重写四字符清单），
+    /// 口径也与筛选一致：数的是影片口径那一版（df 那行），所以"选项存在"和"筛得出结果"是同一件事。
+    /// </summary>
+    public static string CodecCountSql(string alias = "df") => string.Join(", ",
+        Codecs.Keys.Select(k => $"SUM(CASE WHEN {CodecClause(k, alias)} THEN 1 ELSE 0 END) AS \"{k}\""));
+
     private static Dictionary<string, string> BuildCodecs()
     {
         var known = CodecGroups.SelectMany(g => g.Fourcc).ToList();

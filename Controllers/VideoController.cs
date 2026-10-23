@@ -263,7 +263,26 @@ public class VideoController : ControllerBase
             // 与地区/分类同一个入口拿，免得前端再发一次请求
             var versionTypes = VideoFiles.Types(conn);
 
-            return Ok(new { success = true, categories, countries, series, versionTypes, homePageCategories, homePageCategoryCount });
+            // 编码档位哪几档真有货：列表的「编码」下拉只列这些，库里一条没有的（比如 VP9）不占选项。
+            // 跟着 meta 一起给是因为它本来就是列表页要拉的接口，一份计数几十字节而已。
+            var codecs = new Dictionary<string, int>();
+            using (var codecCmd = new SqliteCommand(
+                       $"SELECT {Utils.SourceStates.CodecCountSql()} FROM videos v {VideoCardQuery.FileJoin}", conn))
+            using (var codecReader = codecCmd.ExecuteReader())
+            {
+                if (codecReader.Read())
+                {
+                    for (var i = 0; i < codecReader.FieldCount; i++)
+                    {
+                        // 库是空的时候 SUM 给的是 NULL 而不是 0，不挡一下会当场炸
+                        if (codecReader.IsDBNull(i)) continue;
+                        var n = Convert.ToInt32(codecReader.GetValue(i));
+                        if (n > 0) codecs[codecReader.GetName(i)] = n;
+                    }
+                }
+            }
+
+            return Ok(new { success = true, categories, countries, series, versionTypes, codecs, homePageCategories, homePageCategoryCount });
         }
         catch (Exception ex)
         {
