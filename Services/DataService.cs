@@ -24,7 +24,7 @@ public interface IDataService
 public class DataService : IDataService
 {
     /// <summary>Migrations 数组的最高版本号；新增迁移步骤时 +1。</summary>
-    private const int TargetVersion = 17;
+    private const int TargetVersion = 18;
 
     /// <summary>代码期望的 schema 版本，给「运行状态」面板判断"迁移到底跑完没有"用。</summary>
     public static int SchemaTargetVersion => TargetVersion;
@@ -45,7 +45,6 @@ public class DataService : IDataService
             // media_attr_flags 在 v6 被拆掉，但这里必须留着：从 version=0 的旧备份重放时，
             // v6 的值映射要读它，少了这一行老库就没有这一列可搬。
             AddColumnIfMissing(c, "videos", "media_attr_flags", "INTEGER DEFAULT 0");
-            AddColumnIfMissing(c, "videos", "sort_order", "INTEGER DEFAULT 0");
             AddColumnIfMissing(c, "videos", "code", "TEXT");
             AddColumnIfMissing(c, "videos", "country", "TEXT DEFAULT ''");
             AddColumnIfMissing(c, "videos", "seriesid", "TEXT");
@@ -56,6 +55,7 @@ public class DataService : IDataService
             AddColumnIfMissing(c, "video_likes", "target_type", "TEXT NOT NULL DEFAULT 'video'");
             // 原本这里还有 comic_chapters.utime 与 scan_directories.auto_create_series 两行，
             // v2 已把这两列删掉；若保留，从旧备份恢复出的 version=0 库重放时会把它们加回来。
+            // videos.sort_order 同理，v18 撤系列内手工排序时一并删掉，这里不再补。
         }),
     };
 
@@ -76,7 +76,8 @@ public class DataService : IDataService
     ///   system_settings 的 daily_recommend_%  缓存改为内存后遗留的孤儿键（f6b17ce）
     ///
     /// 刻意保留：friend_links.logo（数据全空但读写与 UI 都活着）、
-    /// video_likes.target_type（区分影片/漫画点赞，且在索引里）、videos.sort_order（系列内排序，在索引里）、
+    /// video_likes.target_type（区分影片/漫画点赞，且在索引里）、videos.sort_order（系列内排序，在索引里；
+    /// 当时还在，v18 撤掉系列内手工排序后连同它的索引一起删了），
     /// video_series.ctime/utime（NOT NULL 且 PUT /series 会把客户端回传值直接写库）。
     /// </summary>
     private void DropDeadFields(SqliteConnection conn)
@@ -718,6 +719,21 @@ public class DataService : IDataService
         AddColumnIfMissing(conn, "video_files", "duration", "INTEGER");
     }
 
+    /// <summary>
+    /// 撤掉系列内手工排序（videos.sort_order）：系列详情页原来是拖卡片定顺序，
+    /// 现在读的是发行时间升序、没填发行时间的按番号升序（见 SeriesController.GetSeriesVideos 的 ORDER BY）。
+    /// 这一列挂在 idx_videos_series_sort 里，SQLite 不允许删还有索引覆盖的列，所以先删索引。
+    /// </summary>
+    private void DropSeriesSortOrder(SqliteConnection conn)
+    {
+        NonQuery(conn, "DROP INDEX IF EXISTS idx_videos_series_sort");
+        if (ColumnExists(conn, "videos", "sort_order"))
+        {
+            NonQuery(conn, "ALTER TABLE videos DROP COLUMN sort_order");
+            _logger.LogInformation("已删除列 [videos].[sort_order]");
+        }
+    }
+
     /// <summary>把一串 id 写成 SQL 的 IN 列表。只用于内部生成的 GUID，不接受用户输入。</summary>
     private static string InList(IEnumerable<string> ids)
         => string.Join(",", ids.Select(i => $"'{i.Replace("'", "''")}'"));
@@ -747,6 +763,7 @@ public class DataService : IDataService
             .Append((15, "抓取通道加身份校验正则 identity_regex（见 AddChannelIdentity 注释）", AddChannelIdentity))
             .Append((16, "版本行加视频编码 fourcc codec（见 AddVideoCodec 注释）", AddVideoCodec))
             .Append((17, "版本行加时长 duration（见 AddVideoDuration 注释）", AddVideoDuration))
+            .Append((18, "删掉 videos.sort_order，系列内改按发行时间排（见 DropSeriesSortOrder 注释）", DropSeriesSortOrder))
             .ToArray();
     }
 
@@ -883,7 +900,6 @@ public class DataService : IDataService
                 country         TEXT DEFAULT '',
                 seriesid        TEXT,
                 ctime           TEXT,
-                sort_order      INTEGER DEFAULT 0,
                 original_name   TEXT,
                 release_date    TEXT,
                 /* 片商是一部片的一个值，与 seriesid 同形（v9 起；原来是 video_studios 多对多） */
@@ -1181,8 +1197,8 @@ public class DataService : IDataService
             // code 用于字幕/流媒体寻址与封面文件名匹配
             ("idx_videos_code", "CREATE INDEX IF NOT EXISTS idx_videos_code ON videos(code)"),
             ("idx_videos_country", "CREATE INDEX IF NOT EXISTS idx_videos_country ON videos(country)"),
-            // 系列详情页：WHERE seriesid = ? ORDER BY sort_order
-            ("idx_videos_series_sort", "CREATE INDEX IF NOT EXISTS idx_videos_series_sort ON videos(seriesid, sort_order)"),
+            // 系列详情页：WHERE seriesid = ? 再按发行时间 + 番号排（v18 起，原来是手工 sort_order）
+            ("idx_videos_series_release", "CREATE INDEX IF NOT EXISTS idx_videos_series_release ON videos(seriesid, release_date, code)"),
             // video_actors 主键是 (video_id, actor_id)，反查"某演员的影片"需要 actor 侧索引
             ("idx_video_actors_actor", "CREATE INDEX IF NOT EXISTS idx_video_actors_actor ON video_actors(actor_id)"),
             // 卡片上的 like_count 子查询与点赞列表

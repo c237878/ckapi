@@ -3,7 +3,6 @@ using ckapi.Models;
 using ckapi.Utils;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.Data.Sqlite;
-using System.Text.Json.Serialization;
 
 namespace ckapi.Controllers;
 
@@ -182,12 +181,15 @@ public class SeriesController : ControllerBase
                 foreach (var p in parameters) countCmd.Parameters.Add(new SqliteParameter(p.ParameterName, p.Value));
                 var total = Convert.ToInt32(countCmd.ExecuteScalar());
 
+                // 系列内顺序（v18 定）：发行时间升序，没填发行时间的排到最后按番号升序。
+                // 之前是手工拖出来的 videos.sort_order，撤掉了。日期存的是 YYYY-MM-DD，字典序即时间序。
                 var sql = $@"
                     SELECT {VideoCardQuery.Columns}
                     FROM videos v 
                     {VideoCardQuery.FileJoin}
                     {where}
-                    ORDER BY v.sort_order ASC, v.code ASC, v.id ASC
+                    ORDER BY CASE WHEN IFNULL(v.release_date, '') = '' THEN 1 ELSE 0 END,
+                             v.release_date ASC, v.code ASC, v.id ASC
                     LIMIT @pageSize OFFSET @offset";
 
                 using var cmd = new SqliteCommand(sql, conn);
@@ -343,52 +345,4 @@ public class SeriesController : ControllerBase
             return StatusCode(500, new { success = false, message = Utils.Api.InternalErrorMessage });
         }
     }
-
-    /// <summary>
-    /// 更新系列中影片的排序
-    /// </summary>
-    [HttpPost("{id}/sort")]
-    public IActionResult UpdateVideoSort(string id, [FromBody] UpdateVideoSortRequest req)
-    {
-        try
-        {
-            if (req?.VideoIds == null || req.VideoIds.Count == 0)
-                return Ok(new { success = false, message = "排序列表为空" });
-
-            using var conn = GetConnection();
-            conn.Open();
-            using var transaction = conn.BeginTransaction();
-            try
-            {
-                for (int i = 0; i < req.VideoIds.Count; i++)
-                {
-                    using var cmd = new SqliteCommand(
-                        "UPDATE videos SET sort_order = @order WHERE id = @vid AND seriesid = @sid",
-                        conn, transaction);
-                    cmd.Parameters.Add(new SqliteParameter("@order", i));
-                    cmd.Parameters.Add(new SqliteParameter("@vid", req.VideoIds[i]));
-                    cmd.Parameters.Add(new SqliteParameter("@sid", id));
-                    cmd.ExecuteNonQuery();
-                }
-                transaction.Commit();
-                return Ok(new { success = true, message = $"已更新 {req.VideoIds.Count} 个影片的排序" });
-            }
-            catch
-            {
-                transaction.Rollback();
-                throw;
-            }
-        }
-        catch (Exception ex)
-        {
-            _logger.LogError(ex, "更新影片排序失败");
-            return StatusCode(500, new { success = false, message = Utils.Api.InternalErrorMessage });
-        }
-    }
-}
-
-public class UpdateVideoSortRequest
-{
-    [JsonPropertyName("videoIds")]
-    public List<string> VideoIds { get; set; } = new();
 }
