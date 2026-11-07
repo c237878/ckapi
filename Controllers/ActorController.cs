@@ -789,6 +789,110 @@ public class ActorController : ControllerBase
     }
 
     /// <summary>
+    /// 手动上传一张演员照片：两个档案源都没有她、封面也裁不出脸的时候，这是唯一手动补图的入口。
+    ///
+    /// 目录和文件名都在服务端定：目录是艳图目录/{演员 ID}（与「同步照片」同一处，所以传完不需要再同步），
+    /// 文件名按"上传-时刻-宽高"生成。浏览器给的原名一概不用——那东西能带 ../ 也能带 .php。
+    /// 真实格式用 ImageSharp 从文件头认，认不出或不在 SafePath.IsImageFile 白名单里就拒收；
+    /// 落盘先写 .tmp 再改名，中途失败不会在相册目录里留半个坏文件。
+    /// 相册本来一张没有时，SyncActor 会挑一张设为主图（按文件名排序），所以空相册传第一张就直接当头像。
+    /// </summary>
+    [HttpPost("{id}/images/upload")]
+    public async Task<IActionResult> UploadImage(string id, [FromForm] IFormFile? file)
+    {
+        const long MaxImageBytes = 20 * 1024 * 1024;
+
+        try
+        {
+            if (file is null || file.Length == 0)
+                return Ok(new { success = false, message = "没收到文件" });
+            if (file.Length > MaxImageBytes)
+                return Ok(new { success = false, message = $"图片太大（{file.Length / 1024 / 1024} MB，上限 {MaxImageBytes / 1024 / 1024} MB）" });
+
+            using var conn = GetConnection();
+            conn.Open();
+
+            using (var exists = new SqliteCommand("SELECT COUNT(*) FROM actors WHERE id = @id", conn))
+            {
+                exists.Parameters.Add(new SqliteParameter("@id", id));
+                if (Convert.ToInt32(exists.ExecuteScalar()) == 0)
+                    return NotFound(new { success = false, message = "演员不存在" });
+            }
+
+            var posterDir = Utils.ImageIndex.PosterDir(conn);
+            if (string.IsNullOrEmpty(posterDir))
+                return Ok(new { success = false, message = "未配置艳图目录（系统设置 → 艳图目录）" });
+
+            using var buffer = new MemoryStream();
+            await file.CopyToAsync(buffer);
+
+            string ext;
+            int w = 0, h = 0;
+            try
+            {
+                buffer.Position = 0;
+                using var img = await SixLabors.ImageSharp.Image.LoadAsync(buffer);
+                w = img.Width;
+                h = img.Height;
+                ext = img.Metadata.DecodedImageFormat?.Name switch
+                {
+                    "JPEG" => ".jpg",
+                    "PNG" => ".png",
+                    "WebP" => ".webp",
+                    "GIF" => ".gif",
+                    "Bitmap" => ".bmp",
+                    _ => ""
+                };
+            }
+            catch (SixLabors.ImageSharp.ImageFormatException)
+            {
+                return Ok(new { success = false, message = "这个文件不是能认出来的图片" });
+            }
+
+            if (!Utils.SafePath.IsImageFile(ext))
+                return Ok(new { success = false, message = "图片格式不支持，只收 jpg / png / webp / gif / bmp" });
+
+            var dir = Path.Combine(posterDir, id);
+            Directory.CreateDirectory(dir);
+
+            // 名字里只到秒，同一秒传两张会撞，撞了就补序号
+            var stamp = DateTime.Now.ToString("yyyyMMdd-HHmmss");
+            var fileName = $"上传-{stamp}-{w}x{h}{ext}";
+            for (var n = 2; System.IO.File.Exists(Path.Combine(dir, fileName)); n++)
+                fileName = $"上传-{stamp}-{w}x{h}-{n}{ext}";
+            if (Utils.SafePath.AsFileName(fileName) is null)
+                return Ok(new { success = false, message = "生成的文件名不合法" });
+
+            var target = Path.Combine(dir, fileName);
+            var temp = target + ".tmp";
+            try
+            {
+                await System.IO.File.WriteAllBytesAsync(temp, buffer.ToArray());
+                System.IO.File.Move(temp, target, overwrite: true);
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                TryDelete(temp);
+                _logger.LogError(ex, "写入演员照片失败 actor={Id} dir={Dir}", id, dir);
+                return Ok(new { success = false, message = $"写入图片目录失败：{ex.Message}" });
+            }
+
+            var stat = Utils.ImageIndex.SyncActor(conn, id, dir);
+            return Ok(new
+            {
+                success = true,
+                data = new { fileName, total = stat.Total, primary = stat.Primary },
+                message = $"已上传 {fileName}，相册共 {stat.Total} 张"
+            });
+        }
+        catch (Exception ex)
+        {
+            _logger.LogError(ex, "上传演员照片失败");
+            return StatusCode(500, new { success = false, message = Utils.Api.InternalErrorMessage });
+        }
+    }
+
+    /// <summary>
     /// 一次同步全部演员：把艳图目录下的子目录逐个对一遍（目录名就是演员 ID）。
     /// 根目录不存在时直接报错返回、一个字都不写 —— 挂载卷暂时没挂上时，
     /// "按差集删除"会把整张表清空，而照片元数据一旦丢了只能重扫。
