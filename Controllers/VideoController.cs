@@ -37,7 +37,8 @@ public class VideoController : ControllerBase
     /// </summary>
     [HttpGet("list")]
     public IActionResult GetList(
-        [FromQuery] int pageIndex = 1,
+        [FromQuery] int page = 0,
+        [FromQuery] int pageIndex = 0,
         [FromQuery] int pageSize = 20,
         [FromQuery] string? category = null,
         [FromQuery] string? country = null,
@@ -55,9 +56,9 @@ public class VideoController : ControllerBase
     {
         try
         {
-            pageIndex = Utils.Paging.ClampPage(pageIndex);
+            page = Utils.Paging.ResolvePage(page, pageIndex);
             pageSize = Utils.Paging.ClampSize(pageSize);
-            var offset = (pageIndex - 1) * pageSize;
+            var offset = (page - 1) * pageSize;
             var whereClause = "WHERE 1=1";
             var parameters = new List<SqliteParameter>();
 
@@ -163,7 +164,7 @@ public class VideoController : ControllerBase
                 {
                     list = videos,
                     total = total,
-                    page = pageIndex,
+                    page = page,
                     pageSize = pageSize
                 }
             });

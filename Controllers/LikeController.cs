@@ -28,15 +28,15 @@ public class LikeController : ControllerBase
     /// 查询点赞记录（分页）
     /// </summary>
     [HttpGet("list")]
-    public IActionResult GetList([FromQuery] int pageIndex = 1, [FromQuery] int pageSize = 20,
+    public IActionResult GetList([FromQuery] int page = 0, [FromQuery] int pageIndex = 0, [FromQuery] int pageSize = 20,
         [FromQuery] string? targetType = null, [FromQuery] string? keyword = null,
         [FromQuery] string? startDate = null, [FromQuery] string? endDate = null)
     {
         try
         {
-            pageIndex = Utils.Paging.ClampPage(pageIndex);
+            page = Utils.Paging.ResolvePage(page, pageIndex);
             pageSize = Utils.Paging.ClampSize(pageSize);
-            var offset = (pageIndex - 1) * pageSize;
+            var offset = (page - 1) * pageSize;
             var whereClause = "WHERE 1=1";
             var parameters = new List<SqliteParameter>();
 

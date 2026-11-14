@@ -34,16 +34,17 @@ public class ComicController : ControllerBase
     /// </summary>
     [HttpGet("list")]
     public IActionResult GetList(
-        [FromQuery] int pageIndex = 1,
+        [FromQuery] int page = 0,
+        [FromQuery] int pageIndex = 0,
         [FromQuery] int pageSize = 20,
         [FromQuery] string? keyword = null,
         [FromQuery] int? status = null, [FromQuery] string? sortBy = null)
     {
         try
         {
-            pageIndex = Utils.Paging.ClampPage(pageIndex);
+            page = Utils.Paging.ResolvePage(page, pageIndex);
             pageSize = Utils.Paging.ClampSize(pageSize);
-            var offset = (pageIndex - 1) * pageSize;
+            var offset = (page - 1) * pageSize;
             var whereClause = "WHERE 1=1";
             var parameters = new List<SqliteParameter>();
 
@@ -97,7 +98,7 @@ public class ComicController : ControllerBase
             return Ok(new
             {
                 success = true,
-                data = new { list, total, page = pageIndex, pageSize }
+                data = new { list, total, page, pageSize }
             });
         }
         catch (Exception ex)
