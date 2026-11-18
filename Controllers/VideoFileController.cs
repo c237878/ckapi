@@ -248,6 +248,8 @@ public class VideoFileController : ControllerBase
                 resH = x.r.ResH,
                 saveable = (long)x.save,
                 actorCount = x.r.ActorCount,
+                // 名字里带不带「待转移」由后端判（判据只有一份，前端别再抄一遍字符串）
+                marked = TransferMark.Has(x.r.Path),
                 liked = x.r.Liked
             }).ToList();
 
@@ -414,6 +416,98 @@ public class VideoFileController : ControllerBase
         catch (Exception ex)
         {
             _logger.LogError(ex, "RenameFilesToCode failed");
+            return StatusCode(500, new { success = false, message = Utils.Api.InternalErrorMessage });
+        }
+    }
+
+    /// <summary>
+    /// 已带「待转移」标识的文件清单。还原按钮要动的就是这一批，
+    /// 所以清单从库里按文件名反查，不依赖界面上勾了哪几行 —— 标记之后翻页、换设备都还能收得回来。
+    /// </summary>
+    [HttpGet("transfer-mark")]
+    public IActionResult TransferMarkList()
+    {
+        try
+        {
+            var items = TransferMark.Marked(_db);
+            return Ok(new { success = true, data = items, total = items.Count });
+        }
+        catch (Exception ex)
+        {
+            _logger.LogError(ex, "取待转移清单失败");
+            return StatusCode(500, new { success = false, message = Utils.Api.InternalErrorMessage });
+        }
+    }
+
+    public sealed record TransferMarkRequest(List<string>? FileIds, bool Remove, bool All);
+
+    /// <summary>
+    /// 给选中的文件加 / 减「待转移」标识：改的是盘上的文件名，同时把 video_files.file_path 一起改口，
+    /// 行不换、扫描数据不丢（细节见 TransferMark 的注释）。
+    ///
+    /// 默认 dryRun=true 只出预检清单 —— 一次可能改几十个名字，先看清"要动哪几个、动完叫什么、
+    /// 哪几个不动以及为什么"，界面点「执行」才带 ?dryRun=false。执行接口和改名/删除那批一样挂管理口令门禁。
+    /// Remove + All 两个都为真时不用传 fileIds：库里带标识的一次全还原。
+    /// </summary>
+    [HttpPost("transfer-mark")]
+    [Utils.AdminToken]
+    public IActionResult TransferMarkApply([FromBody] TransferMarkRequest req, [FromQuery] bool dryRun = true)
+    {
+        try
+        {
+            var ids = req.FileIds ?? new List<string>();
+            if (req.Remove && req.All)
+            {
+                ids = TransferMark.Marked(_db).Select(x => x["fileId"]?.ToString() ?? "").ToList();
+                // 一个都没标记时别回"没说要动哪些文件"——那是漏传参数的话，这里的情况是本来就没得还原
+                if (ids.Count == 0)
+                    return Ok(new
+                    {
+                        success = true,
+                        message = "库里没有带标识的文件",
+                        data = new { rows = Array.Empty<object>(), okCount = 0, skipCount = 0, problems = new List<string>(), action = "remove" }
+                    });
+            }
+
+            var (rows, problems) = TransferMark.Plan(_db, ids, req.Remove);
+            var okRows = rows.Where(r => r.Ok).ToList();
+
+            if (dryRun)
+                return Ok(new
+                {
+                    success = problems.Count == 0,
+                    message = problems.Count > 0
+                        ? string.Join("；", problems)
+                        : $"预检完成：可改 {okRows.Count} 个",
+                    data = new
+                    {
+                        rows = rows.Select(r => new
+                        {
+                            fileId = r.FileId, videoCode = r.VideoCode, path = r.Path,
+                            target = r.Target, size = r.Size, ok = r.Ok, reason = r.Reason
+                        }),
+                        okCount = okRows.Count,
+                        skipCount = rows.Count - okRows.Count,
+                        problems,
+                        action = req.Remove ? "remove" : "add"
+                    }
+                });
+
+            var (done, failed, bytes, errors) = TransferMark.Apply(_db, rows);
+            _logger.LogInformation("待转移标识{Action}：改了 {Done} 个名字，失败 {Failed} 个",
+                req.Remove ? "还原" : "标记", done, failed);
+            return Ok(new
+            {
+                success = failed == 0,
+                message = errors.Count > 0
+                    ? string.Join("；", errors)
+                    : $"已{(req.Remove ? "还原" : "标记")} {done} 个文件名",
+                data = new { done, failed, skipped = rows.Count - okRows.Count, bytes, errors }
+            });
+        }
+        catch (Exception ex)
+        {
+            _logger.LogError(ex, "改待转移标识失败");
             return StatusCode(500, new { success = false, message = Utils.Api.InternalErrorMessage });
         }
     }

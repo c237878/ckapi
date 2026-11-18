@@ -32,13 +32,9 @@ public class VideoStreamController : ControllerBase
     /// <summary>
     /// 视频流代理（支持 Range 请求，可拖动进度条）。
     /// 参数是**版本行 id**（v11）：前端下拉选中的是哪一版，就播哪一版的文件。
-    ///
-    /// ?dl=true 只是换一种交付方式：挂 Content-Disposition: attachment 并用磁盘上的真实文件名，
-    /// 浏览器就存成文件而不是就地播。字节还是同一份、Range 照旧，所以「下载选中」可以直接复用这条路由，
-    /// 不需要另开一个把整个文件读进内存的接口。
     /// </summary>
     [HttpGet("stream/{fileId}")]
-    public IActionResult StreamVideo(string fileId, [FromQuery] bool dl = false)
+    public IActionResult StreamVideo(string fileId)
     {
         try
         {
@@ -54,9 +50,8 @@ public class VideoStreamController : ControllerBase
                 return NotFound(new { success = false, message = "视频文件不存在" });
 
             var fileStream = new FileStream(filePath, FileMode.Open, FileAccess.Read, FileShare.Read);
-            return dl
-                ? File(fileStream, "video/mp4", Path.GetFileName(filePath), enableRangeProcessing: true)
-                : File(fileStream, "video/mp4", enableRangeProcessing: true);
+            var response = File(fileStream, "video/mp4", enableRangeProcessing: true);
+            return response;
         }
         catch (Exception ex)
         {
