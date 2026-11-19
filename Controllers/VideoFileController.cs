@@ -493,7 +493,7 @@ public class VideoFileController : ControllerBase
                     }
                 });
 
-            var (done, failed, bytes, errors) = TransferMark.Apply(_db, rows);
+            var (done, failed, bytes, errors) = TransferMark.Apply(_db, rows, req.Remove);
             _logger.LogInformation("待转移标识{Action}：改了 {Done} 个名字，失败 {Failed} 个",
                 req.Remove ? "还原" : "标记", done, failed);
             return Ok(new

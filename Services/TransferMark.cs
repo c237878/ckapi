@@ -144,9 +144,16 @@ public static class TransferMark
     /// <summary>
     /// 执行：一个文件一个事务 —— 改名和改库要么一起成，要么一起不算。
     /// 名字改出去了但库没写上的小概率窗口，这里当场把它改回去，不留死链。
+    ///
+    /// remove=true 时顺带把这一版的扫描结果作废（分辨率/编码/时长/指纹/扫描时间清成未扫，
+    /// 并按改名后的文件刷新大小）：还原标识的意思就是"这份文件出去转了一圈回来了"，
+    /// 而转出去通常就是重编码，库里留着 H.264 的结论会和实际文件不一致 ——
+    /// 清空之后它就重新落进扫描候选，下一轮自己量回来。
+    /// 字幕与水印两维是人标的，不在作废范围里：重编码一般不改这两件事，
+    /// 要清有「重置」那颗按钮专门干。加标识那一向不动这些，文件内容没变。
     /// </summary>
     public static (int Done, int Failed, long Bytes, List<string> Errors) Apply(
-        SQLiteHelper db, IReadOnlyList<Row> rows)
+        SQLiteHelper db, IReadOnlyList<Row> rows, bool remove)
     {
         var done = 0;
         var failed = 0;
@@ -161,14 +168,23 @@ public static class TransferMark
             try
             {
                 System.IO.File.Move(r.Path, r.Target, overwrite: false);
-                using var upd = new SqliteCommand(
-                    "UPDATE video_files SET file_path = @p WHERE id = @id", conn, tx);
+                // 大小按改名后的文件现取：还原往往正是"换了一份文件回来"，
+                // 留着旧大小会让体积分析按老数字算可省
+                var size = new FileInfo(r.Target).Length;
+                var sql = remove
+                    ? @"UPDATE video_files SET file_path = @p, file_size = @s,
+                              res_w = NULL, res_h = NULL, codec = NULL, duration = NULL,
+                              fingerprint = NULL, scan_time = NULL
+                       WHERE id = @id"
+                    : "UPDATE video_files SET file_path = @p, file_size = @s WHERE id = @id";
+                using var upd = new SqliteCommand(sql, conn, tx);
                 upd.Parameters.Add(new SqliteParameter("@p", r.Target));
+                upd.Parameters.Add(new SqliteParameter("@s", size));
                 upd.Parameters.Add(new SqliteParameter("@id", r.FileId));
                 if (upd.ExecuteNonQuery() == 0) throw new InvalidOperationException("库里没找到这一行");
                 tx.Commit();
                 done++;
-                bytes += r.Size;
+                bytes += size;
             }
             catch (Exception ex)
             {
