@@ -29,6 +29,16 @@ public static class VideoCardQuery
     public static string FileJoinFor(string videoAlias)
         => $"LEFT JOIN video_files df ON df.video_id = {videoAlias}.id AND df.is_default = 1";
 
+    /// <summary>
+    /// 关键字模糊匹配打哪几列：片名、番号、原名（日文原标题）。
+    ///
+    /// 列表页与 MCP 的搜索以前各写一份，MCP 那份带 original_name、网页那份不带，
+    /// 于是"模型搜得到、界面上搜不到"。参数名由调用方给（永远是 @keyword / @kw 这类字面量），
+    /// 值一律走 SqliteParameter 绑定。
+    /// </summary>
+    public static string KeywordClause(string param)
+        => $"(v.name LIKE {param} OR v.code LIKE {param} OR IFNULL(v.original_name, '') LIKE {param})";
+
     /// <summary>不含系列名</summary>
     public const string Columns = """
         v.id, v.code, v.name, v.category, v.country, v.cover_path,

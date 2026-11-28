@@ -317,7 +317,7 @@ public sealed class McpService
         var keyword = Arg(args, "keyword");
         if (keyword is not null)
         {
-            where += " AND (v.name LIKE @kw OR v.code LIKE @kw OR IFNULL(v.original_name,'') LIKE @kw)";
+            where += $" AND {VideoCardQuery.KeywordClause("@kw")}";
             ps.Add(new SqliteParameter("@kw", $"%{keyword}%"));
         }
 

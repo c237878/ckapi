@@ -84,7 +84,7 @@ public class VideoController : ControllerBase
 
             if (!string.IsNullOrEmpty(keyword))
             {
-                whereClause += " AND (v.name LIKE @keyword OR v.code LIKE @keyword)";
+                whereClause += $" AND {VideoCardQuery.KeywordClause("@keyword")}";
                 parameters.Add(new SqliteParameter("@keyword", $"%{keyword}%"));
             }
 
