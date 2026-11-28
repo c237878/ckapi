@@ -63,8 +63,8 @@ public class SeriesController : ControllerBase
 
             if (!string.IsNullOrEmpty(keyword))
             {
-                whereClause += " AND (name LIKE @keyword OR alias LIKE @keyword)";
-                parameters.Add(new SqliteParameter("@keyword", $"%{keyword}%"));
+                whereClause += $" AND (name LIKE @keyword{Utils.Like.EscapeClause} OR alias LIKE @keyword{Utils.Like.EscapeClause})";
+                parameters.Add(new SqliteParameter("@keyword", Utils.Like.Contains(keyword)));
             }
 
             var countSql = $"SELECT COUNT(*) FROM video_series s {whereClause}";

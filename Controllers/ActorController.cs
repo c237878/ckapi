@@ -103,12 +103,15 @@ public class ActorController : ControllerBase
                 const string exact = @" AND (a.name = @keyword COLLATE NOCASE
                             OR EXISTS (SELECT 1 FROM actor_aliases aa
                                        WHERE aa.actor_id = a.id AND aa.alias = @keyword COLLATE NOCASE))";
-                // 两个分支共用同一个参数名与取值：模糊那支把通配符写在 SQL 里拼，
-                // 免得回退时多出一个没人用的参数
-                const string fuzzy = @" AND (a.name LIKE '%' || @keyword || '%'
+                // 模糊那支单独一个参数：判等要的是原样，LIKE 要的是转义过的（关键字里的 % 和 _
+                // 不该当通配符使），共用一个值的话必然有一边是错的。
+                // 多绑一个参数没有成本——这一支没被选中时它只是没被引用而已。
+                var esc = Utils.Like.EscapeClause;
+                var fuzzy = $@" AND (a.name LIKE '%' || @kw_like || '%'{esc}
                             OR EXISTS (SELECT 1 FROM actor_aliases aa
-                                       WHERE aa.actor_id = a.id AND aa.alias LIKE '%' || @keyword || '%'))";
+                                       WHERE aa.actor_id = a.id AND aa.alias LIKE '%' || @kw_like || '%'{esc}))";
                 parameters.Add(new SqliteParameter("@keyword", kw));
+                parameters.Add(new SqliteParameter("@kw_like", Utils.Like.Escape(kw)));
 
                 bool hasExact;
                 using (var probe = new SqliteCommand($"SELECT COUNT(*) FROM actors a {whereClause}{exact}", conn))

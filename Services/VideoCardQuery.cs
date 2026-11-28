@@ -34,10 +34,13 @@ public static class VideoCardQuery
     ///
     /// 列表页与 MCP 的搜索以前各写一份，MCP 那份带 original_name、网页那份不带，
     /// 于是"模型搜得到、界面上搜不到"。参数名由调用方给（永远是 @keyword / @kw 这类字面量），
-    /// 值一律走 SqliteParameter 绑定。
+    /// 值必须经 <see cref="Utils.Like.Contains"/> 处理——不然关键字里的 % 和 _ 会当通配符用。
     /// </summary>
     public static string KeywordClause(string param)
-        => $"(v.name LIKE {param} OR v.code LIKE {param} OR IFNULL(v.original_name, '') LIKE {param})";
+    {
+        var like = $"{param}{Utils.Like.EscapeClause}";
+        return $"(v.name LIKE {like} OR v.code LIKE {like} OR IFNULL(v.original_name, '') LIKE {like})";
+    }
 
     /// <summary>不含系列名</summary>
     public const string Columns = """

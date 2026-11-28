@@ -85,7 +85,7 @@ public class VideoController : ControllerBase
             if (!string.IsNullOrEmpty(keyword))
             {
                 whereClause += $" AND {VideoCardQuery.KeywordClause("@keyword")}";
-                parameters.Add(new SqliteParameter("@keyword", $"%{keyword}%"));
+                parameters.Add(new SqliteParameter("@keyword", Utils.Like.Contains(keyword)));
             }
 
             if (!string.IsNullOrEmpty(seriesId))

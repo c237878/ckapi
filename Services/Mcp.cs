@@ -318,7 +318,7 @@ public sealed class McpService
         if (keyword is not null)
         {
             where += $" AND {VideoCardQuery.KeywordClause("@kw")}";
-            ps.Add(new SqliteParameter("@kw", $"%{keyword}%"));
+            ps.Add(new SqliteParameter("@kw", Utils.Like.Contains(keyword)));
         }
 
         var country = Arg(args, "country");
@@ -426,8 +426,9 @@ public sealed class McpService
         var keyword = Arg(args, "keyword");
         if (keyword is not null)
         {
-            where += " AND (s.name LIKE @kw OR EXISTS (SELECT 1 FROM studio_aliases a WHERE a.studio_id = s.id AND a.alias LIKE @kw))";
-            ps.Add(new SqliteParameter("@kw", $"%{keyword}%"));
+            var esc = Utils.Like.EscapeClause;
+            where += $" AND (s.name LIKE @kw{esc} OR EXISTS (SELECT 1 FROM studio_aliases a WHERE a.studio_id = s.id AND a.alias LIKE @kw{esc}))";
+            ps.Add(new SqliteParameter("@kw", Utils.Like.Contains(keyword)));
         }
 
         const string sql = @"

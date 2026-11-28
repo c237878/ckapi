@@ -39,9 +39,10 @@ public class StudioController : ControllerBase
             {
                 // 别名与官网都算命中：输入"麦当娜"应该能找到正名"マドンナ"那家，
                 // 输入"madonna-av"要能顺着官网域名把那家捞出来（片商多了以后只认名字就不够了）
-                where += @" AND (s.name LIKE @kw OR s.link LIKE @kw
-                            OR EXISTS (SELECT 1 FROM studio_aliases a WHERE a.studio_id = s.id AND a.alias LIKE @kw))";
-                parameters.Add(new SqliteParameter("@kw", $"%{keyword.Trim()}%"));
+                var esc = Utils.Like.EscapeClause;
+                where += $@" AND (s.name LIKE @kw{esc} OR s.link LIKE @kw{esc}
+                            OR EXISTS (SELECT 1 FROM studio_aliases a WHERE a.studio_id = s.id AND a.alias LIKE @kw{esc}))";
+                parameters.Add(new SqliteParameter("@kw", Utils.Like.Contains(keyword.Trim())));
             }
 
             if (!string.IsNullOrWhiteSpace(country))

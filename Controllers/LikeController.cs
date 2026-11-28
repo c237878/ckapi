@@ -48,8 +48,9 @@ public class LikeController : ControllerBase
 
             if (!string.IsNullOrEmpty(keyword))
             {
-                whereClause += " AND (v.name LIKE @keyword OR v.code LIKE @keyword OR c.name LIKE @keyword)";
-                parameters.Add(new SqliteParameter("@keyword", "%" + keyword + "%"));
+                var esc = Utils.Like.EscapeClause;
+                whereClause += $" AND (v.name LIKE @keyword{esc} OR v.code LIKE @keyword{esc} OR c.name LIKE @keyword{esc})";
+                parameters.Add(new SqliteParameter("@keyword", Utils.Like.Contains(keyword)));
             }
 
             if (!string.IsNullOrEmpty(startDate))

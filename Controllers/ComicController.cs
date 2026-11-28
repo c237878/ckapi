@@ -50,8 +50,8 @@ public class ComicController : ControllerBase
 
             if (!string.IsNullOrEmpty(keyword))
             {
-                whereClause += " AND (c.name LIKE @keyword OR c.author LIKE @keyword)";
-                parameters.Add(new SqliteParameter("@keyword", "%" + keyword + "%"));
+                whereClause += $" AND (c.name LIKE @keyword{Utils.Like.EscapeClause} OR c.author LIKE @keyword{Utils.Like.EscapeClause})";
+                parameters.Add(new SqliteParameter("@keyword", Utils.Like.Contains(keyword)));
             }
 
             if (status.HasValue)
