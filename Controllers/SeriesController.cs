@@ -326,6 +326,97 @@ public class SeriesController : ControllerBase
         }
     }
 
+    /// <summary>批量改片名的请求体</summary>
+    public sealed record RenameTitlesRequest(string? Search, string? Replace);
+
+    /// <summary>
+    /// 批量替换本系列下影片名里的某段文字（"第X部"这类统一改法一次换掉）。
+    ///
+    /// **默认是预览（dryRun=true）**：这一步只读，界面上要先看清"哪几部、改成什么、共几部"，
+    /// 点了应用才带 ?dryRun=false 真的写；应用口和管理口令门禁一起挂。
+    /// 匹配用 instr() 不用 LIKE：片名里的 % 和 _ 在这就是它自己，不该当通配符。
+    /// 替换用 SQLite 的 replace()：大小写敏感，一次换掉同一名里每一处出现——预览与写库同一句，
+    /// 所以看到的就是会发生的。
+    /// 只动 name：番号（code）、封面与盘上文件都不碰，"文件名跟番号对齐"是校验文件名那件事。
+    /// 换完会没名字的（片名正好就是那一段）跳过不写，让它留在预览里被人看见。
+    /// </summary>
+    [Utils.AdminToken]
+    [HttpPost("{id}/rename-titles")]
+    public IActionResult RenameTitles(string id, [FromBody] RenameTitlesRequest? req, [FromQuery] bool dryRun = true)
+    {
+        var from = req?.Search ?? "";
+        var to = req?.Replace ?? "";
+        if (from.Length == 0) return Ok(new { success = false, message = "要先填「查找」的那段文字" });
+        if (from == to) return Ok(new { success = false, message = "查找和替换一模一样，没有要改的" });
+
+        try
+        {
+            using var conn = GetConnection();
+            conn.Open();
+
+            int seriesTotal;
+            using (var c = new SqliteCommand("SELECT COUNT(*) FROM videos WHERE seriesid = @id", conn))
+            {
+                c.Parameters.Add(new SqliteParameter("@id", id));
+                seriesTotal = Convert.ToInt32(c.ExecuteScalar());
+            }
+
+            const string hit = "seriesid = @id AND instr(IFNULL(name, ''), @from) > 0";
+            var rows = new List<object>();
+            var blank = 0;
+            using (var q = new SqliteCommand(
+                       $@"SELECT id, code, name, replace(name, @from, @to) AS new_name,
+                                 CASE WHEN TRIM(IFNULL(replace(name, @from, @to), '')) = '' THEN 1 ELSE 0 END AS goes_blank
+                            FROM videos WHERE {hit}", conn))
+            {
+                q.Parameters.Add(new SqliteParameter("@id", id));
+                q.Parameters.Add(new SqliteParameter("@from", from));
+                q.Parameters.Add(new SqliteParameter("@to", to));
+                using var reader = q.ExecuteReader();
+                while (reader.Read())
+                {
+                    if (reader.GetInt32(4) == 1) { blank++; continue; }
+                    rows.Add(new
+                    {
+                        videoId = reader.GetString(0),
+                        code = reader.IsDBNull(1) ? "" : reader.GetString(1),
+                        before = reader.GetString(2),
+                        after = reader.GetString(3)
+                    });
+                }
+            }
+
+            if (dryRun)
+                return Ok(new { success = true, data = new { rows, matched = rows.Count, seriesTotal, blankSkipped = blank } });
+
+            int renamed;
+            using (var u = new SqliteCommand(
+                       $@"UPDATE videos SET name = replace(name, @from, @to)
+                           WHERE {hit} AND TRIM(replace(name, @from, @to)) <> ''", conn))
+            {
+                u.Parameters.Add(new SqliteParameter("@id", id));
+                u.Parameters.Add(new SqliteParameter("@from", from));
+                u.Parameters.Add(new SqliteParameter("@to", to));
+                renamed = u.ExecuteNonQuery();
+            }
+
+            _logger.LogInformation("系列 {SeriesId} 批量改片名：「{From}」→「{To}」改了 {N} 部，跳过换完没名字的 {B} 部",
+                id, from, to, renamed, blank);
+
+            return Ok(new
+            {
+                success = true,
+                message = $"已改 {renamed} 部" + (blank > 0 ? $"（另有 {blank} 部换完就没名字了，没动）" : ""),
+                data = new { renamed, blankSkipped = blank }
+            });
+        }
+        catch (Exception ex)
+        {
+            _logger.LogError(ex, "系列批量改片名失败");
+            return StatusCode(500, new { success = false, message = Utils.Api.InternalErrorMessage });
+        }
+    }
+
     /// <summary>
     /// 地区可选列表（统一取设置里的规范值，与影片/演员一致）
     /// </summary>
