@@ -53,18 +53,33 @@ public class SnapshotController : ControllerBase
         return (cmd.ExecuteScalar() as string)?.Trim() ?? "";
     }
 
-    /// <summary>目录状态：界面据此决定按钮是灰的还是能点的，以及灰的时候说什么</summary>
+    /// <summary>目录状态记录。Exists=false 时 Reason 必须能告诉人下一步做什么。</summary>
     private readonly record struct DirInfo(string Dir, bool Configured, bool Exists, string Reason)
     {
         public static readonly DirInfo Missing = new("", false, false,
             "还没配高能截图目录（设置 → 目录与路径 → 高能截图目录）");
     }
 
-    private static DirInfo DirState(string dir) => dir.Length == 0
-        ? DirInfo.Missing
-        : !Directory.Exists(dir)
-            ? new DirInfo(dir, true, false, $"高能截图目录不存在或不是目录：{dir}")
-            : new DirInfo(dir, true, true, "");
+    /// <summary>
+    /// 目录状态：界面据此决定按钮是灰的还是能点的，以及灰的时候说什么。
+    /// 配了路径但目录还没建 → 顺手建一次（全站写图的口子都是这么办的，
+    /// 设置里填一个新目录不该还要另开终端 mkdir）；建不出来才报灰，
+    /// 那时原因通常是卷没挂上或没写权限，正是要说清楚的话。
+    /// </summary>
+    private static DirInfo DirState(string dir)
+    {
+        if (dir.Length == 0) return DirInfo.Missing;
+        if (Directory.Exists(dir)) return new DirInfo(dir, true, true, "");
+        try
+        {
+            Directory.CreateDirectory(dir);
+            return new DirInfo(dir, true, true, "");
+        }
+        catch (Exception ex)
+        {
+            return new DirInfo(dir, true, false, $"高能截图目录建不出来：{dir}（{ex.Message}）");
+        }
+    }
 
     public sealed record SaveRequest(string? FileId, double? Position, string? Image, string? Label);
 
