@@ -24,7 +24,7 @@ public interface IDataService
 public class DataService : IDataService
 {
     /// <summary>Migrations 数组的最高版本号；新增迁移步骤时 +1。</summary>
-    private const int TargetVersion = 18;
+    private const int TargetVersion = 19;
 
     /// <summary>代码期望的 schema 版本，给「运行状态」面板判断"迁移到底跑完没有"用。</summary>
     public static int SchemaTargetVersion => TargetVersion;
@@ -734,6 +734,26 @@ public class DataService : IDataService
         }
     }
 
+    /// <summary>
+    /// v19：高能时刻。一部片的多张经典画面截图，每张带它在片中的时间点。
+    ///
+    /// 建表而不搬数据：这是新池子，之前没有对应数据。DDL 与 CreateTables 里那份一字不差，
+    /// 所以全新库和迁移上来的库结构一致（验收时逐列比过 pragma_table_info）。
+    /// </summary>
+    private void AddSnapshots(SqliteConnection conn)
+    {
+        NonQuery(conn, @"
+            CREATE TABLE IF NOT EXISTS video_snapshots (
+                id        TEXT    NOT NULL PRIMARY KEY,
+                video_id  TEXT    NOT NULL,
+                file_id   TEXT,
+                position  REAL    NOT NULL,
+                file_name TEXT    NOT NULL,
+                label     TEXT    NOT NULL DEFAULT '',
+                ctime     TEXT    NOT NULL
+            )");
+    }
+
     /// <summary>把一串 id 写成 SQL 的 IN 列表。只用于内部生成的 GUID，不接受用户输入。</summary>
     private static string InList(IEnumerable<string> ids)
         => string.Join(",", ids.Select(i => $"'{i.Replace("'", "''")}'"));
@@ -764,6 +784,7 @@ public class DataService : IDataService
             .Append((16, "版本行加视频编码 fourcc codec（见 AddVideoCodec 注释）", AddVideoCodec))
             .Append((17, "版本行加时长 duration（见 AddVideoDuration 注释）", AddVideoDuration))
             .Append((18, "删掉 videos.sort_order，系列内改按发行时间排（见 DropSeriesSortOrder 注释）", DropSeriesSortOrder))
+            .Append((19, "建 video_snapshots：高能时刻的截图与它们对应的时间点（见 AddSnapshots 注释）", AddSnapshots))
             .ToArray();
     }
 
@@ -1014,6 +1035,21 @@ public class DataService : IDataService
                 ctime     TEXT
             )");
 
+        // 高能时刻（v19）：一部片的多张经典画面截图。
+        // position 是这张表存在的理由——没有它就和艳图池没区别了；file_id 因为"第 1200 秒"
+        // 只对某一份文件成立（解说版常常只有原版一半长），与 video_likes 同一口径。
+        // 只存文件名不存绝对路径：目录在设置里（snapshotDir），换盘/挪目录不用改库。
+        NonQuery(conn, @"
+            CREATE TABLE IF NOT EXISTS video_snapshots (
+                id        TEXT    NOT NULL PRIMARY KEY,
+                video_id  TEXT    NOT NULL,
+                file_id   TEXT,
+                position  REAL    NOT NULL,
+                file_name TEXT    NOT NULL,
+                label     TEXT    NOT NULL DEFAULT '',
+                ctime     TEXT    NOT NULL
+            )");
+
         NonQuery(conn, @"
             CREATE TABLE IF NOT EXISTS video_actors (
                 video_id TEXT,
@@ -1204,6 +1240,9 @@ public class DataService : IDataService
             // 卡片上的 like_count 子查询与点赞列表
             ("idx_video_likes_video", "CREATE INDEX IF NOT EXISTS idx_video_likes_video ON video_likes(video_id, target_type)"),
             ("idx_video_likes_time", "CREATE INDEX IF NOT EXISTS idx_video_likes_time ON video_likes(liked_at)"),
+            // 高能时刻：列表页按时间倒序翻页，详情页时间轴按一部片取全部截图
+            ("idx_video_snapshots_ctime", "CREATE INDEX IF NOT EXISTS idx_video_snapshots_ctime ON video_snapshots(ctime DESC)"),
+            ("idx_video_snapshots_video", "CREATE INDEX IF NOT EXISTS idx_video_snapshots_video ON video_snapshots(video_id, position)"),
             ("idx_comics_ctime", "CREATE INDEX IF NOT EXISTS idx_comics_ctime ON comics(ctime DESC)"),
             ("idx_comic_chapters_comic", "CREATE INDEX IF NOT EXISTS idx_comic_chapters_comic ON comic_chapters(comic_id, sort_order)"),
             ("idx_series_name", "CREATE INDEX IF NOT EXISTS idx_series_name ON video_series(name)"),
@@ -1212,8 +1251,7 @@ public class DataService : IDataService
             // 详情页取外链、按 kind 排查
             ("idx_actor_links_actor", "CREATE INDEX IF NOT EXISTS idx_actor_links_actor ON actor_links(actor_id, kind)"),
             // 相册一次取某人全部图片并按主图打头；列表页的头像也走这条
-            ("idx_actor_images_actor", "CREATE INDEX IF NOT EXISTS idx_actor_images_actor ON actor_images(actor_id, is_primary DESC, file_name)"),
-            // 每人最多一张主图：部分唯一索引，NULL/0 行不受约束
+            ("idx_actor_images_actor", "CREATE INDEX IF NOT EXISTS idx_actor_images_actor ON actor_images(actor_id, is_primary DESC, file_name)"),            // 每人最多一张主图：部分唯一索引，NULL/0 行不受约束
             ("idx_actor_images_primary", "CREATE UNIQUE INDEX IF NOT EXISTS idx_actor_images_primary ON actor_images(actor_id) WHERE is_primary = 1"),
             // 片商：按别名找正主；按片商筛片走 videos.studioid
             ("idx_studio_aliases_alias", "CREATE INDEX IF NOT EXISTS idx_studio_aliases_alias ON studio_aliases(alias)"),
